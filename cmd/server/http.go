@@ -16,11 +16,26 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 )
+
+var quickTunnelURL = regexp.MustCompile(`^https://[a-z0-9-]+\.trycloudflare\.com$`)
+
+func (a *app) publicURL() string {
+	data, err := os.ReadFile(filepath.Join(a.c.dataDir, ".public-url"))
+	if err != nil {
+		return ""
+	}
+	address := strings.TrimSpace(string(data))
+	if !quickTunnelURL.MatchString(address) {
+		return ""
+	}
+	return address
+}
 
 func reply(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -48,7 +63,13 @@ func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, 200, map[string]any{"chunkSize": chunkSize, "maxFileBytes": a.c.maxFile, "maxFiles": maxFiles, "roomTTLHours": int(a.c.ttl / time.Hour)})
+		reply(w, 200, map[string]any{
+			"chunkSize":    chunkSize,
+			"maxFileBytes": a.c.maxFile,
+			"maxFiles":     maxFiles,
+			"roomTTLHours": int(a.c.ttl / time.Hour),
+			"publicUrl":    a.publicURL(),
+		})
 	})
 	mux.HandleFunc("POST /api/rooms", a.createRoom)
 	mux.HandleFunc("POST /api/pair", a.pair)

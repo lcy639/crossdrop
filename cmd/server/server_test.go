@@ -47,6 +47,34 @@ func request(t *testing.T, a *app, method, path, token string, body []byte, head
 	}
 	return w
 }
+func TestConfigUsesLatestPublicURL(t *testing.T) {
+	a := testApp(t)
+	path := filepath.Join(a.c.dataDir, ".public-url")
+	check := func(want string) {
+		t.Helper()
+		response := request(t, a, "GET", "/api/config", "", nil, nil, 200)
+		var config struct {
+			PublicURL string `json:"publicUrl"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &config); err != nil {
+			t.Fatal(err)
+		}
+		if config.PublicURL != want {
+			t.Fatalf("public URL = %q, want %q", config.PublicURL, want)
+		}
+	}
+	check("")
+	for _, address := range []string{"https://first.trycloudflare.com", "https://next.trycloudflare.com"} {
+		if err := os.WriteFile(path, []byte(address+"\r\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(address)
+	}
+	if err := os.WriteFile(path, []byte("https://next.trycloudflare.com/invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+}
 func create(t *testing.T, a *app) credentials {
 	t.Helper()
 	var c credentials

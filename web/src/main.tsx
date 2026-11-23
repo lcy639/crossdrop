@@ -9,6 +9,7 @@ type Config = {
   maxFileBytes: number;
   maxFiles: number;
   roomTTLHours: number;
+  publicUrl?: string;
 };
 type Credentials = {
   id: string;
@@ -45,6 +46,7 @@ class ApiError extends Error {
   }
 }
 const storageKey = "crossdrop.sender.v1";
+const localPage = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const defaultConfig: Config = {
   chunkSize: 8 * 1024 * 1024,
   maxFileBytes: 10 * 1024 ** 3,
@@ -216,7 +218,7 @@ function App() {
   const [working, setWorking] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [qr, setQr] = useState("");
+  const [qr, setQr] = useState<{ url: string; src: string }>();
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -224,6 +226,9 @@ function App() {
   const link = sender
     ? `${location.origin}/#receive=${sender.id}.${sender.receiveToken}`
     : "";
+  const entryOrigin = localPage ? config.publicUrl : location.origin;
+  const entryLink = entryOrigin ? `${entryOrigin}/` : "";
+  const qrLink = tab === "send" ? link : receiveRoom ? "" : entryLink;
 
   useEffect(() => {
     api<Config>("/api/config")
@@ -245,6 +250,24 @@ function App() {
     return () => controller.current?.abort();
   }, []);
   useEffect(() => {
+    if (!localPage || tab !== "receive" || receiveRoom) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const value = await api<Config>("/api/config");
+        if (active) setConfig(value);
+      } catch {
+        if (active) setConfig((previous) => ({ ...previous, publicUrl: undefined }));
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [tab, receiveRoom]);
+  useEffect(() => {
     try {
       sender
         ? localStorage.setItem(storageKey, JSON.stringify(sender))
@@ -252,16 +275,22 @@ function App() {
     } catch {
       setNotice("浏览器未允许保存凭证，请保持此页面打开以继续上传");
     }
-    if (link)
-      QRCode.toDataURL(link, {
-        width: 192,
-        margin: 1,
-        color: { dark: "#112b33", light: "#ffffff" },
+  }, [sender]);
+  useEffect(() => {
+    setQr(undefined);
+    if (!qrLink) return;
+    let active = true;
+    QRCode.toDataURL(qrLink, {
+      width: 288,
+      margin: 4,
+      color: { dark: "#112b33", light: "#ffffff" },
+    })
+      .then((src) => {
+        if (active) setQr({ url: qrLink, src });
       })
-        .then(setQr)
-        .catch(() => setQr(""));
-    else setQr("");
-  }, [sender, link]);
+      .catch(() => {});
+    return () => { active = false; };
+  }, [qrLink]);
   useEffect(() => {
     if (!sender && !receiver) return;
     let active = true;
@@ -743,9 +772,9 @@ function App() {
           </section>
           <aside className="panel share-panel">
             <span className="step">
-              02 / {tab === "send" ? "CONNECT" : "DOWNLOAD"}
+              02 / {tab === "send" ? "CONNECT" : "INVITE"}
             </span>
-            <h2>{tab === "send" ? "把连接，分享出去" : "等待文件抵达"}</h2>
+            <h2>{tab === "send" ? "把连接，分享出去" : "让发送设备扫码"}</h2>
             {tab === "send" ? (
               sender ? (
                 <>
@@ -761,9 +790,9 @@ function App() {
                   </button>
                   <div className="code-caption">六位配对码 · 点击复制</div>
                   <div className="qr-row">
-                    {qr && (
+                    {qr?.url === link && (
                       <img
-                        src={qr}
+                        src={qr.src}
                         alt="扫码打开接收链接"
                         width="120"
                         height="120"
@@ -810,20 +839,30 @@ function App() {
                   <span className="small-note">每个房间拥有独立访问凭证</span>
                 </div>
               )
+            ) : entryLink ? (
+              <>
+                <div className="qr-row entry-qr">
+                  {qr?.url === entryLink && (
+                    <img
+                      src={qr.src}
+                      alt="扫码打开 CrossDrop 发送页"
+                      width="148"
+                      height="148"
+                    />
+                  )}
+                  <div>
+                    <strong>用发送设备的相机扫码</strong>
+                    <p>打开后选择文件，再把六位配对码填到这台设备。</p>
+                  </div>
+                </div>
+                <label className="link-label" htmlFor="send-entry-link">发送入口链接</label>
+                <div className="link-box">
+                  <input id="send-entry-link" readOnly value={entryLink} onFocus={(event) => event.target.select()} />
+                  <button onClick={() => void copy(entryLink)}>复制</button>
+                </div>
+              </>
             ) : (
-              <div className="receive-summary">
-                <div className="large-icon">⇣</div>
-                <strong>
-                  {receiveRoom
-                    ? `${files.filter((file) => file.ready).length} 个文件已就绪`
-                    : "还没有连接房间"}
-                </strong>
-                <p>
-                  {receiveRoom
-                    ? "校验通过的文件会显示下载按钮。"
-                    : "输入配对码后，文件会显示在下方。"}
-                </p>
-              </div>
+              <p className="muted">公网入口就绪后会显示二维码。请用「启动CrossDrop.cmd」开启公网访问。</p>
             )}
             <div className="privacy-note">
               <span>◉</span>

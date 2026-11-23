@@ -21,6 +21,7 @@ if errorlevel 1 (
   set "CROSSDROP_LAUNCH_MODE=proxy"
 )
 type nul > PUBLIC_URL.txt
+if exist "data\.public-url" type nul > "data\.public-url"
 
 echo [1/3] Checking Docker Desktop...
 docker info > STARTUP_LOG.txt 2>&1
@@ -46,38 +47,38 @@ powershell.exe -NoProfile -Command ^
   "$composeArgs = @('-f', 'compose.yaml');" ^
   "if ($env:CROSSDROP_LAUNCH_MODE -eq 'proxy') { $composeArgs += @('-f', 'compose.proxy.yaml') };" ^
   "$composeArgs += @('--profile', 'public');" ^
-  "function Find-ReadyUrl {" ^
-  "  $logs = (& docker compose @composeArgs logs --no-color cloudflared 2>$null | Out-String);" ^
+  "$containerId = & docker compose @composeArgs ps --all --quiet cloudflared;" ^
+  "if ($LASTEXITCODE -ne 0 -or -not $containerId) { throw 'Cannot find the public tunnel container.' };" ^
+  "$readyUrl = $null; $restarted = $false; $logs = '';" ^
+  "for ($attempt = 0; $attempt -lt 30; $attempt++) {" ^
+  "  $startedAt = & docker inspect --format '{{.State.StartedAt}}' $containerId;" ^
+  "  if ($LASTEXITCODE -ne 0 -or -not $startedAt) { throw 'Cannot read the public tunnel start time.' };" ^
+  "  $logs = (& docker compose @composeArgs logs --since $startedAt --no-color cloudflared 2>$null | Out-String);" ^
+  "  $connectionState = $logs -split '\r?\n' | Where-Object { $_ -match 'Registered tunnel connection|Unauthorized: Tunnel not found' } | Select-Object -Last 1;" ^
+  "  if (-not $restarted -and $connectionState -match 'Unauthorized: Tunnel not found') {" ^
+  "    Write-Host 'The old tunnel expired. Creating a new address...';" ^
+  "    & docker compose @composeArgs restart cloudflared | Out-Host;" ^
+  "    if ($LASTEXITCODE -ne 0) { throw 'Tunnel restart failed. Check Docker Desktop.' };" ^
+  "    $restarted = $true; $attempt = -1; continue;" ^
+  "  };" ^
   "  $urlMatches = [regex]::Matches($logs, 'https://[a-z0-9-]+[.]trycloudflare[.]com');" ^
-  "  if ($urlMatches.Count -eq 0) { return $null };" ^
-  "  $address = $urlMatches[$urlMatches.Count - 1].Value;" ^
-  "  try {" ^
-  "    $health = Invoke-RestMethod -Uri ($address + '/healthz') -TimeoutSec 6;" ^
-  "    if ($health.status -eq 'ok') { return $address };" ^
-  "  } catch {};" ^
-  "  return $null;" ^
-  "};" ^
-  "$readyUrl = $null;" ^
-  "for ($round = 0; $round -lt 2; $round++) {" ^
-  "  for ($attempt = 0; $attempt -lt 30; $attempt++) {" ^
-  "    $readyUrl = Find-ReadyUrl;" ^
-  "    if ($readyUrl) { break };" ^
-  "    Write-Host ('Waiting for the public connection (' + ($attempt + 1) + '/30)...');" ^
-  "    Start-Sleep -Seconds 5;" ^
+  "  if ($urlMatches.Count -gt 0) {" ^
+  "    $address = $urlMatches[$urlMatches.Count - 1].Value;" ^
+  "    try {" ^
+  "      $health = Invoke-RestMethod -Uri ($address + '/healthz') -TimeoutSec 6;" ^
+  "      if ($health.status -eq 'ok') { $readyUrl = $address; break };" ^
+  "    } catch {};" ^
   "  };" ^
-  "  if ($readyUrl) { break };" ^
-  "  if ($round -eq 0) {" ^
-  "    $recentLogs = (& docker compose @composeArgs logs --no-color --tail 100 cloudflared 2>$null | Out-String);" ^
-  "    $connectionStates = @($recentLogs -split [Environment]::NewLine | Where-Object { $_ -match 'Registered tunnel connection|Unauthorized: Tunnel not found' });" ^
-  "    if ($connectionStates.Count -gt 0 -and $connectionStates[-1] -match 'Unauthorized: Tunnel not found') {" ^
-  "      Write-Host 'The old tunnel expired. Creating a new address...';" ^
-  "      & docker compose @composeArgs restart cloudflared | Out-Host;" ^
-  "      if ($LASTEXITCODE -ne 0) { throw 'Tunnel restart failed. Check Docker Desktop.' };" ^
-  "    } else { Write-Host 'Still waiting. Checking the existing tunnel again...'; };" ^
-  "  };" ^
+  "  Write-Host ('Waiting for the public connection (' + ($attempt + 1) + '/30)...');" ^
+  "  Start-Sleep -Seconds 5;" ^
   "};" ^
-  "if (-not $readyUrl) { throw 'Public connection is not ready. Check Clash and the tunnel errors in STARTUP_LOG.txt.' };" ^
+  "if (-not $readyUrl) {" ^
+  "  $logs -split '\r?\n' | Select-Object -Last 25 | Add-Content -LiteralPath 'STARTUP_LOG.txt' -Encoding UTF8;" ^
+  "  throw 'Public connection is not ready. Check the tunnel errors in STARTUP_LOG.txt.';" ^
+  "};" ^
   "$urlPath = Join-Path (Get-Location) 'PUBLIC_URL.txt';" ^
+  "$dataUrlPath = Join-Path (Get-Location) 'data\.public-url';" ^
+  "[System.IO.File]::WriteAllText($dataUrlPath, $readyUrl);" ^
   "[System.IO.File]::WriteAllText($urlPath, $readyUrl + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)));" ^
   "Write-Host ('Public address: ' + $readyUrl);" ^
   "Write-Host ('Address saved to: ' + $urlPath);" ^

@@ -346,6 +346,10 @@ small {
   max-width: 44%;
   height: auto;
 }
+.qr-row.entry-qr img {
+  width: 148px;
+  background: #fff;
+}
 .qr-row strong {
   font-size: 12px;
 }
@@ -525,18 +529,6 @@ progress::-moz-progress-bar {
   background: #eff6e9;
   color: #638452;
   margin-top: 16px;
-}
-.receive-summary {
-  text-align: center;
-  padding: 70px 0;
-}
-.receive-summary strong {
-  font-size: 14px;
-}
-.receive-summary p {
-  font-size: 11px;
-  line-height: 1.7;
-  color: #81947a;
 }
 .alert {
   background: #e8f2e5;
@@ -783,9 +775,6 @@ footer {
   }
   .download {
     padding: 9px 10px;
-  }
-  .receive-summary {
-    padding: 28px 0;
   }
   footer {
     flex-direction: column;

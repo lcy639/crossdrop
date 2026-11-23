@@ -75,6 +75,51 @@ func TestConfigUsesLatestPublicURL(t *testing.T) {
 	}
 	check("")
 }
+func TestTextTransferMetadata(t *testing.T) {
+	a := testApp(t)
+	c := create(t, a)
+	text := []byte("你好，CrossDrop！\nhttps://example.org/\n")
+	name := "文本.txt"
+	regular := register(t, a, c, name, text)
+	manifest := func(kind string, length int) []byte {
+		hash := sha256.Sum256(text)
+		body, err := json.Marshal(map[string]any{"name": name, "size": length, "sha256": hex.EncodeToString(hash[:]), "kind": kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	path := "/api/rooms/" + c.ID + "/files"
+	request(t, a, "POST", path, c.Owner, manifest("text", maxTextBytes+1), nil, 400)
+	request(t, a, "POST", path, c.Owner, manifest("unknown", len(text)), nil, 400)
+	var sent fileView
+	response := request(t, a, "POST", path, c.Owner, manifest("text", len(text)), nil, 201)
+	if err := json.Unmarshal(response.Body.Bytes(), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Kind != "text" || sent.ID == regular.ID {
+		t.Fatalf("unexpected text registration: %+v", sent.FileRecord)
+	}
+	request(t, a, "POST", path, c.Owner, manifest("text", len(text)), nil, 200)
+	putChunk(t, a, c, sent, 0, text, 204)
+	finalize(t, a, c, sent, false)
+	loaded, err := newApp(a.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var room struct{ Files []fileView }
+	response = request(t, loaded, "GET", "/api/rooms/"+c.ID, c.Receiver, nil, nil, 200)
+	if err := json.Unmarshal(response.Body.Bytes(), &room); err != nil {
+		t.Fatal(err)
+	}
+	if len(room.Files) != 2 || room.Files[0].Kind != "" || room.Files[1].Kind != "text" || !room.Files[1].Ready {
+		t.Fatalf("unexpected room after reload: %s", response.Body.String())
+	}
+	response = request(t, loaded, "GET", path+"/"+sent.ID+"/download", c.Receiver, nil, nil, 200)
+	if !bytes.Equal(response.Body.Bytes(), text) {
+		t.Fatalf("received text differs: %q", response.Body.Bytes())
+	}
+}
 func create(t *testing.T, a *app) credentials {
 	t.Helper()
 	var c credentials

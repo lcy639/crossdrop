@@ -20,6 +20,7 @@ import (
 const chunkSize int64 = 8 << 20
 const maxFiles = 100
 const maxRooms = 100
+const maxTextBytes = 64 << 10
 
 type config struct {
 	dataDir, webDir     string
@@ -57,6 +58,7 @@ func loadConfig() (config, error) {
 type FileRecord struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
+	Kind      string `json:"kind,omitempty"`
 	Size      int64  `json:"size"`
 	SHA256    string `json:"sha256"`
 	Ready     bool   `json:"ready"`

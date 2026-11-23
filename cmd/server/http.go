@@ -93,7 +93,7 @@ func (a *app) routes() http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		if r.Method != "GET" && r.Method != "HEAD" {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				u, err := url.Parse(origin)
@@ -298,6 +298,7 @@ func (a *app) addFile(w http.ResponseWriter, r *http.Request) {
 	defer room.mu.Unlock()
 	var input struct {
 		Name   string `json:"name"`
+		Kind   string `json:"kind"`
 		Size   int64  `json:"size"`
 		SHA256 string `json:"sha256"`
 	}
@@ -309,10 +310,14 @@ func (a *app) addFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "文件名、大小或 SHA-256 无效")
 		return
 	}
+	if input.Kind != "" && (input.Kind != "text" || input.Size == 0 || input.Size > maxTextBytes) {
+		fail(w, 400, "文本格式或大小无效")
+		return
+	}
 	name := safeName(input.Name)
 	input.SHA256 = strings.ToLower(input.SHA256)
 	for _, f := range room.Files {
-		if f.Name == name && f.Size == input.Size && f.SHA256 == input.SHA256 {
+		if f.Name == name && f.Kind == input.Kind && f.Size == input.Size && f.SHA256 == input.SHA256 {
 			reply(w, 200, a.fileView(room, f))
 			return
 		}
@@ -329,7 +334,7 @@ func (a *app) addFile(w http.ResponseWriter, r *http.Request) {
 	}
 	a.reserved += input.Size
 	a.mu.Unlock()
-	file := &FileRecord{ID: randomHex(16), Name: name, Size: input.Size, SHA256: input.SHA256}
+	file := &FileRecord{ID: randomHex(16), Name: name, Kind: input.Kind, Size: input.Size, SHA256: input.SHA256}
 	room.Files = append(room.Files, file)
 	err = os.Mkdir(a.fileDir(room, file), 0700)
 	if err == nil {

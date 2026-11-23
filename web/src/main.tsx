@@ -21,6 +21,7 @@ type Credentials = {
 type RemoteFile = {
   id: string;
   name: string;
+  kind?: "text";
   size: number;
   sha256: string;
   ready: boolean;
@@ -32,11 +33,29 @@ type Room = { id: string; expires: string; files: RemoteFile[] };
 type Job = {
   key: string;
   file: File;
+  kind?: "text";
   progress: number;
   message: string;
   error?: string;
   done: boolean;
 };
+const sendModes = { file: "文件", text: "文本", image: "图片" } as const;
+type SendMode = keyof typeof sendModes;
+const maxTextBytes = 64 * 1024;
+const maxImagePreviewBytes = 20 * 1024 * 1024;
+const imageTypes = new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["bmp", "image/bmp"],
+  ["avif", "image/avif"],
+]);
+function fileExtension(name: string) {
+  const dot = name.lastIndexOf(".");
+  return dot === -1 ? "" : name.slice(dot + 1).toLowerCase();
+}
 class ApiError extends Error {
   constructor(
     message: string,
@@ -204,8 +223,73 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     if (signal.aborted) abort();
   });
 }
+type PreviewSource = {
+  path: string;
+  token: string;
+  copy: (value: string) => Promise<void>;
+};
+function PreviewContent({ path, token, imageType, copy }: PreviewSource & { imageType?: string }) {
+  const [content, setContent] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    async function load() {
+      try {
+        const response = await fetch(path, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const bytes = await response.arrayBuffer();
+        if (controller.signal.aborted) return;
+        if (imageType) {
+          objectUrl = URL.createObjectURL(new Blob([bytes], { type: imageType }));
+          setContent(objectUrl);
+        } else {
+          setContent(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+        }
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [path, token, imageType]);
+
+  if (failed) return <p role="status">预览失败，可下载后打开。</p>;
+  if (content === undefined) return <p role="status">正在加载…</p>;
+  if (imageType) return <img src={content} alt="收到的图片" onError={() => setFailed(true)} />;
+  return (
+    <>
+      <pre>{content}</pre>
+      <button className="text-button" onClick={() => void copy(content)}>复制文本</button>
+    </>
+  );
+}
+
+function TransferPreview({ file, path, token, copy }: PreviewSource & { file: RemoteFile }) {
+  const [open, setOpen] = useState(false);
+  const text = file.kind === "text";
+  const imageType = !text && file.size <= maxImagePreviewBytes
+    ? imageTypes.get(fileExtension(file.name))
+    : undefined;
+  if (!file.ready || (!text && !imageType)) return null;
+  return (
+    <details className="transfer-preview" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{text ? "展开文本" : "预览图片"}</summary>
+      {open && <PreviewContent path={path} token={token} imageType={imageType} copy={copy} />}
+    </details>
+  );
+}
+
 function App() {
   const [tab, setTab] = useState<"send" | "receive">("send");
+  const [sendMode, setSendMode] = useState<SendMode>("file");
+  const [text, setText] = useState("");
   const [config, setConfig] = useState(defaultConfig);
   const [online, setOnline] = useState(false);
   const [sender, setSender] = useState<Credentials | null>(savedSender);
@@ -229,6 +313,8 @@ function App() {
   const entryOrigin = localPage ? config.publicUrl : location.origin;
   const entryLink = entryOrigin ? `${entryOrigin}/` : "";
   const qrLink = tab === "send" ? link : receiveRoom ? "" : entryLink;
+  const textSize = new TextEncoder().encode(text).length;
+  const textLimit = Math.min(maxTextBytes, config.maxFileBytes);
 
   useEffect(() => {
     api<Config>("/api/config")
@@ -367,7 +453,7 @@ function App() {
       setWorking(false);
     }
   }
-  async function sendFiles(selected: File[]) {
+  async function sendFiles(selected: File[], kind?: "text") {
     if (uploadBusy.current || working || !selected.length) return;
     if (selected.length > config.maxFiles) {
       setError(`一次最多选择 ${config.maxFiles} 个文件`);
@@ -387,6 +473,7 @@ function App() {
     const pending = selected.map((file, index) => ({
       key: `${Date.now()}-${index}`,
       file,
+      kind,
       progress: 0,
       message: "等待上传",
       done: false,
@@ -414,7 +501,7 @@ function App() {
             base,
             token,
             "POST",
-            { name: job.file.name, size: job.file.size, sha256: hash },
+            { name: job.file.name, size: job.file.size, sha256: hash, kind: job.kind },
             aborter.signal,
           );
           if (!remote.ready) {
@@ -543,17 +630,44 @@ function App() {
       controller.current = null;
     }
   }
+  function sendImages(files: File[]) {
+    if (!files.length) return;
+    const unsupported = files.some((file) => {
+      const ext = fileExtension(file.name);
+      return !file.type.startsWith("image/") && !imageTypes.has(ext)
+        && !["heic", "heif", "svg", "tif", "tiff"].includes(ext);
+    });
+    if (unsupported) {
+      setError("请选择图片，其他文件可在「文件」中发送。");
+      return;
+    }
+    void sendFiles(files);
+  }
+  function pasteImages(event: React.ClipboardEvent) {
+    if (tab !== "send" || sendMode !== "image") return;
+    event.preventDefault();
+    const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
+    if (images.length) sendImages(images);
+    else setError("剪贴板里没有图片，可以从设备中选择图片。");
+  }
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
       setNotice("已复制到剪贴板");
     } catch {
-      setNotice("复制不可用，请长按选择下方链接或配对码");
+      setNotice("浏览器无法自动复制，请手动选择并复制内容。");
     }
   }
   const files =
     tab === "send" ? sendRoom?.files || [] : receiveRoom?.files || [];
   const activeRoom = tab === "send" ? sendRoom : receiveRoom;
+  const activeCredentials = tab === "send" ? sender : receiver;
+  function submitText(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!text.trim() || textSize > textLimit) return;
+    const file = new File([text], "文本.txt", { type: "text/plain" });
+    void sendFiles([file], "text");
+  }
   return (
     <div className="app">
       <header>
@@ -617,58 +731,99 @@ function App() {
         <div
           className={`workspace ${tab === "receive" && receiveRoom ? "connected" : ""}`}
         >
-          <section className="panel transfer-panel">
+          <section className="panel transfer-panel" onPaste={pasteImages}>
             <div className="panel-heading">
               <div>
                 <span className="step">
                   01 / {tab === "send" ? "SEND" : "RECEIVE"}
                 </span>
                 <h2>
-                  {tab === "send" ? "选择要发送的文件" : "连接你的传输房间"}
+                  {tab === "send" ? `发送${sendModes[sendMode]}` : "连接你的传输房间"}
                 </h2>
               </div>
               <span className="pill">端到服务器</span>
             </div>
             {tab === "send" ? (
               <>
-                <input
-                  ref={input}
-                  aria-label="选择上传文件"
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(event) => {
-                    void sendFiles(Array.from(event.target.files || []));
-                    event.target.value = "";
-                  }}
-                />
-                <div
-                  className={`dropzone ${drag ? "dragging" : ""}`}
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    setDrag(true);
-                  }}
-                  onDragLeave={() => setDrag(false)}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    setDrag(false);
-                    void sendFiles(Array.from(event.dataTransfer.files));
-                  }}
-                >
-                  <div className="large-icon">↥</div>
-                  <h3>把文件拖到这里</h3>
-                  <p>或从设备中选择文件，支持一次选择多个</p>
-                  <button
-                    className="primary"
-                    onClick={() => input.current?.click()}
-                    disabled={busy || working}
-                  >
-                    选择文件 <span>＋</span>
-                  </button>
-                  <small>
-                    单文件最高 {size(config.maxFileBytes)} · 8 MB 分块续传
-                  </small>
+                <div className="send-modes" role="group" aria-label="发送类型">
+                  {(Object.keys(sendModes) as SendMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={sendMode === mode}
+                      onClick={() => setSendMode(mode)}
+                    >
+                      {sendModes[mode]}
+                    </button>
+                  ))}
                 </div>
+                {sendMode === "text" ? (
+                  <form className="text-transfer" onSubmit={submitText}>
+                    <label htmlFor="transfer-text">要发送的文本</label>
+                    <textarea
+                      id="transfer-text"
+                      rows={5}
+                      placeholder="输入或粘贴文字、链接或代码"
+                      value={text}
+                      onChange={(event) => setText(event.target.value)}
+                      aria-describedby="text-limit"
+                      aria-invalid={textSize > textLimit}
+                    />
+                    <div className="text-transfer-actions">
+                      <small id="text-limit">{size(textSize)} / {size(textLimit)}</small>
+                      <button className="primary" disabled={busy || working || !text.trim() || textSize > textLimit}>
+                        发送文本
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <input
+                      ref={input}
+                      aria-label={sendMode === "image" ? "选择上传图片" : "选择上传文件"}
+                      accept={sendMode === "image" ? "image/*" : undefined}
+                      type="file"
+                      multiple
+                      hidden
+                      onChange={(event) => {
+                        const chosen = Array.from(event.target.files || []);
+                        if (sendMode === "image") sendImages(chosen);
+                        else void sendFiles(chosen);
+                        event.target.value = "";
+                      }}
+                    />
+                    <div
+                      className={`dropzone ${drag ? "dragging" : ""}`}
+                      tabIndex={sendMode === "image" ? 0 : undefined}
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        setDrag(true);
+                      }}
+                      onDragLeave={() => setDrag(false)}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        setDrag(false);
+                        const dropped = Array.from(event.dataTransfer.files);
+                        if (sendMode === "image") sendImages(dropped);
+                        else void sendFiles(dropped);
+                      }}
+                    >
+                      <div className="large-icon">↥</div>
+                      <h3>{sendMode === "image" ? "拖入图片或粘贴截图" : "把文件拖到这里"}</h3>
+                      <p>{sendMode === "image" ? "点击此区域后按 Ctrl+V 或 ⌘V，也可以从相册选图。" : "或从设备中选择文件，支持一次选择多个"}</p>
+                      <button
+                        className="primary"
+                        onClick={() => input.current?.click()}
+                        disabled={busy || working}
+                      >
+                        选择{sendModes[sendMode]} <span>＋</span>
+                      </button>
+                      <small>
+                        单文件最高 {size(config.maxFileBytes)} · 8 MB 分块续传
+                      </small>
+                    </div>
+                  </>
+                )}
                 <div className="queue-heading">
                   <h3>
                     传输队列 <span>{jobs.length}</span>
@@ -688,6 +843,7 @@ function App() {
                           jobs
                             .filter((job) => !job.done)
                             .map((job) => job.file),
+                          jobs[0]?.kind,
                         )
                       }
                     >
@@ -832,7 +988,7 @@ function App() {
                 <div className="share-empty">
                   <div className="placeholder-code">··· ···</div>
                   <p>
-                    选择文件后，配对码和二维码
+                    开始发送后，配对码和二维码
                     <br />
                     会出现在这里。
                   </p>
@@ -852,7 +1008,7 @@ function App() {
                   )}
                   <div>
                     <strong>用发送设备的相机扫码</strong>
-                    <p>打开后选择文件，再把六位配对码填到这台设备。</p>
+                    <p>打开后发送文件、文本或图片，再把六位配对码填到这台设备。</p>
                   </div>
                 </div>
                 <label className="link-label" htmlFor="send-entry-link">发送入口链接</label>
@@ -874,54 +1030,56 @@ function App() {
             </div>
           </aside>
         </div>
-        {files.length > 0 && (
+        {files.length > 0 && activeRoom && activeCredentials && (
           <section className="panel files-panel">
             <div className="panel-heading">
               <div>
                 <span className="step">TRANSFER FILES</span>
                 <h2>
-                  房间中的文件{" "}
+                  房间中的内容{" "}
                   <span className="file-count">{files.length}</span>
                 </h2>
               </div>
-              {activeRoom && (
-                <span className="muted">有效至 {date(activeRoom.expires)}</span>
-              )}
+              <span className="muted">有效至 {date(activeRoom.expires)}</span>
             </div>
             <div className="file-list">
-              {files.map((file) => (
-                <article className="stored-file" key={file.id}>
-                  <div className="file-symbol">{file.ready ? "✓" : "↑"}</div>
-                  <div className="file-details">
-                    <strong>{file.name}</strong>
-                    <p>
-                      {size(file.size)} ·{" "}
-                      {file.ready
-                        ? "SHA-256 校验通过"
-                        : file.error ||
-                          (file.verifying
-                            ? "服务器正在合并并校验…"
-                            : `已收到 ${file.chunks.length} / ${Math.ceil(file.size / config.chunkSize)} 个分块`)}
-                    </p>
-                    <details>
-                      <summary>SHA-256</summary>
-                      <code>{file.sha256}</code>
-                    </details>
-                  </div>
-                  {file.ready ? (
-                    <a
-                      className="download"
-                      href={`/api/rooms/${activeRoom!.id}/files/${file.id}/download?token=${(tab === "send" ? sender : receiver)!.receiveToken}`}
-                      download={file.name}
-                      referrerPolicy="no-referrer"
-                    >
-                      下载 ↓
-                    </a>
-                  ) : (
-                    <span className="pending">上传中</span>
-                  )}
-                </article>
-              ))}
+              {files.map((file) => {
+                const path = `/api/rooms/${activeRoom.id}/files/${file.id}/download`;
+                return (
+                  <article className="stored-file" key={file.id}>
+                    <div className="file-symbol">{file.ready ? "✓" : "↑"}</div>
+                    <div className="file-details">
+                      <strong>{file.name}</strong>
+                      <p>
+                        {size(file.size)} ·{" "}
+                        {file.ready
+                          ? "SHA-256 校验通过"
+                          : file.error ||
+                            (file.verifying
+                              ? "服务器正在合并并校验…"
+                              : `已收到 ${file.chunks.length} / ${Math.ceil(file.size / config.chunkSize)} 个分块`)}
+                      </p>
+                      <details>
+                        <summary>SHA-256</summary>
+                        <code>{file.sha256}</code>
+                      </details>
+                      <TransferPreview file={file} path={path} token={activeCredentials.receiveToken} copy={copy} />
+                    </div>
+                    {file.ready ? (
+                      <a
+                        className="download"
+                        href={`${path}?token=${activeCredentials.receiveToken}`}
+                        download={file.name}
+                        referrerPolicy="no-referrer"
+                      >
+                        下载 ↓
+                      </a>
+                    ) : (
+                      <span className="pending">上传中</span>
+                    )}
+                  </article>
+                );
+              })}
             </div>
           </section>
         )}

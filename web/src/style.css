@@ -211,9 +211,65 @@ h2 {
   font-size: 33px;
   margin: 0 auto 17px;
 }
+.send-modes {
+  display: flex;
+  gap: 4px;
+  width: max-content;
+  margin: 20px 0 14px;
+  padding: 4px;
+  background: #f0f4ee;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.send-modes button {
+  border: 0;
+  border-radius: 6px;
+  padding: 7px 16px;
+  background: transparent;
+  color: #546c60;
+  font-size: 13px;
+}
+.send-modes button[aria-pressed="true"] {
+  background: #fff;
+  color: #20563f;
+  box-shadow: 0 1px 3px #19353c20;
+  font-weight: 650;
+}
+.text-transfer label {
+  display: block;
+  margin-bottom: 8px;
+  color: #465f52;
+  font-size: 13px;
+}
+.text-transfer textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: 12px;
+  background: #fbfcfa;
+  border: 1px solid #cfdcd0;
+  border-radius: 9px;
+  color: inherit;
+  font: inherit;
+  line-height: 1.6;
+}
+.text-transfer textarea[aria-invalid="true"] {
+  border-color: #b2573f;
+}
+.text-transfer-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.text-transfer-actions small {
+  margin: 0;
+  color: #546c60;
+}
 .dropzone {
   text-align: center;
-  margin: 26px 0 0;
+  margin: 0;
   min-height: 270px;
   padding: 32px 16px;
   border: 1.5px dashed #cfdcd0;
@@ -605,6 +661,29 @@ progress::-moz-progress-bar {
   line-height: 1.8;
   padding-top: 7px;
   font-size: 10px;
+}
+.file-details .transfer-preview {
+  margin-top: 9px;
+  color: #20563f;
+  font-size: 12px;
+}
+.transfer-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 280px;
+  padding: 11px;
+  background: #f1f5ee;
+  border-radius: 7px;
+  color: #19353c;
+}
+.transfer-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  margin-top: 8px;
+  object-fit: contain;
+  border-radius: 7px;
 }
 .features {
   display: grid;

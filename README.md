@@ -27,6 +27,15 @@ docker compose logs --tail 80 cloudflared
 
 从日志取得临时 HTTPS 地址。发送端和接收端都通过这个地址打开页面，再生成或使用配对码、链接或二维码。主机须保持运行。隧道重启可能生成新地址，浏览器按网址保存发送凭证。长期部署应使用自己的固定 HTTPS 入口。可选的 `compose.proxy.yaml` 仅给连接器配置代理，使用时先在 `.env` 中填写自己的 `CROSSDROP_PROXY_URL`。
 
+## Windows 双击启动
+
+在 Windows 上双击仓库根目录的 `start-windows.bat` 即可。脚本检查 Docker，读取 `.env` 选择连接器模式，启动服务与 Cloudflare 隧道，验证公网地址后写入 `PUBLIC_URL.txt` 并打开默认浏览器；每次启动会追加记录到 `logs/startup.log`。
+
+- 直连模式：`.env` 中没有 `CROSSDROP_PROXY_URL`（或值为空），连接器自动选择协议直连 Cloudflare。
+- 专用代理模式：`.env` 中填写 `CROSSDROP_PROXY_URL`，脚本改用 `compose.proxy.yaml` 让连接器走代理。
+- 若 `PUBLIC_URL.txt` 中保存的地址已失效，脚本会重启连接器一次、取得新地址后保存并打开。
+- `.env` 支持 LF 与 CRLF 换行，值可以带引号；地址无效（scheme 或主机不对）时脚本报错退出。
+
 ## 数据与访问
 
 服务默认只在主机的 `127.0.0.1:8787` 监听。文件经部署者主机中转并保存在 `./data`，部署者可以读取磁盘中的文件。配对码或接收链接可以访问房间文件，适合与信任的人分享。默认房间保留 24 小时，单文件上限 10 GiB，登记总量上限 50 GiB。合并时需为分块和最终文件同时预留磁盘空间。可复制 `.env.example` 为 `.env` 调整限制。

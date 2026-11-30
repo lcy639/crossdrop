@@ -44,6 +44,42 @@ Check 'an invalid scheme is an error' {
         if ($_.Exception.Message -notmatch 'Invalid CROSSDROP_PROXY_URL') { throw }
     }
 }
+Check 'a pinned direct mode wins over a proxy URL' {
+    Expect-Mode (New-EnvFile "CROSSDROP_TUNNEL_MODE=direct`nCROSSDROP_PROXY_URL=socks5://127.0.0.1:1080`n") 'direct'
+}
+Check 'a pinned proxy mode with a URL is proxy' {
+    Expect-Mode (New-EnvFile "CROSSDROP_TUNNEL_MODE=proxy`nCROSSDROP_PROXY_URL=socks5://127.0.0.1:1080`n") 'proxy'
+}
+Check 'the pinned mode is case-insensitive' {
+    Expect-Mode (New-EnvFile "CROSSDROP_TUNNEL_MODE=Proxy`nCROSSDROP_PROXY_URL=http://10.0.0.2:3128`n") 'proxy'
+}
+Check 'an unknown mode is an error' {
+    $path = New-EnvFile "CROSSDROP_TUNNEL_MODE=auto`n"
+    try {
+        Get-ConnectorMode -EnvFile $path | Out-Null
+        throw 'no error was raised'
+    } catch {
+        if ($_.Exception.Message -notmatch 'Invalid CROSSDROP_TUNNEL_MODE') { throw }
+    }
+}
+Check 'proxy mode without a URL is an error' {
+    $path = New-EnvFile "CROSSDROP_TUNNEL_MODE=proxy`n"
+    try {
+        Get-ConnectorMode -EnvFile $path | Out-Null
+        throw 'no error was raised'
+    } catch {
+        if ($_.Exception.Message -notmatch 'proxy needs CROSSDROP_PROXY_URL') { throw }
+    }
+}
+Check 'proxy mode with an invalid URL is an error' {
+    $path = New-EnvFile "CROSSDROP_TUNNEL_MODE=proxy`nCROSSDROP_PROXY_URL=127.0.0.1:1080`n"
+    try {
+        Get-ConnectorMode -EnvFile $path | Out-Null
+        throw 'no error was raised'
+    } catch {
+        if ($_.Exception.Message -notmatch 'Invalid CROSSDROP_PROXY_URL') { throw }
+    }
+}
 
 Remove-Item -LiteralPath $root -Recurse -Force
 if ($script:failures -gt 0) {

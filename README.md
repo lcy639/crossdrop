@@ -29,10 +29,11 @@ docker compose logs --tail 80 cloudflared
 
 ## Windows 双击启动
 
-在 Windows 上双击仓库根目录的 `start-windows.bat` 即可。脚本检查 Docker，读取 `.env` 选择连接器模式，启动服务与 Cloudflare 隧道，验证公网地址后写入 `PUBLIC_URL.txt` 并打开默认浏览器；每次启动会追加记录到 `logs/startup.log`。
+在 Windows 上双击仓库根目录的 `start-windows.bat` 即可，也可以使用中文名入口 `启动CrossDrop.cmd`（同一个启动器）。脚本检查 Docker（未运行时尝试启动 Docker Desktop 并等待就绪），读取 `.env` 选择连接器模式，启动服务与 Cloudflare 隧道，验证公网地址后写入 `PUBLIC_URL.txt` 并打开默认浏览器；每次启动会追加记录到 `logs/startup.log`。
 
 - 直连模式：`.env` 中没有 `CROSSDROP_PROXY_URL`（或值为空），连接器自动选择协议直连 Cloudflare。
 - 专用代理模式：`.env` 中填写 `CROSSDROP_PROXY_URL`，脚本改用 `compose.proxy.yaml` 让连接器走代理。
+- 可以用 `.env` 的 `CROSSDROP_TUNNEL_MODE=direct` 或 `CROSSDROP_TUNNEL_MODE=proxy` 显式指定模式；`direct` 优先于代理地址，`proxy` 需要有效的 `CROSSDROP_PROXY_URL`，其余值视为配置错误。
 - 若 `PUBLIC_URL.txt` 中保存的地址已失效，脚本会重启连接器一次、取得新地址后保存并打开。
 - `.env` 支持 LF 与 CRLF 换行，值可以带引号；地址无效（scheme 或主机不对）时脚本报错退出。
 

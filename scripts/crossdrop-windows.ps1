@@ -20,17 +20,37 @@ function Read-DotEnvValue {
     return $found
 }
 
-function Get-ConnectorMode {
-    param([string]$EnvFile)
-    # direct: the connector reaches Cloudflare itself. proxy: .env names the proxy it goes through.
-    $value = Read-DotEnvValue -Path $EnvFile -Name 'CROSSDROP_PROXY_URL'
-    if ($null -eq $value -or $value.Trim().Length -eq 0) { return 'direct' }
+function Assert-ProxyUrl {
+    param([string]$Url)
     $uri = $null
-    $absolute = [System.Uri]::TryCreate($value.Trim(), [System.UriKind]::Absolute, [ref]$uri)
+    $absolute = [System.Uri]::TryCreate($Url.Trim(), [System.UriKind]::Absolute, [ref]$uri)
     $schemes = @('socks5', 'socks5h', 'http', 'https')
     if (-not $absolute -or $schemes -notcontains $uri.Scheme.ToLowerInvariant() -or [string]::IsNullOrEmpty($uri.Host)) {
-        throw ("Invalid CROSSDROP_PROXY_URL in .env: '" + $value + "'. Use socks5://, socks5h://, http:// or https:// with a host and port.")
+        throw ("Invalid CROSSDROP_PROXY_URL in .env: '" + $Url + "'. Use socks5://, socks5h://, http:// or https:// with a host and port.")
     }
+}
+
+function Get-ConnectorMode {
+    param([string]$EnvFile)
+    # direct: the connector reaches Cloudflare itself. proxy: it goes through the proxy CROSSDROP_PROXY_URL names.
+    # CROSSDROP_TUNNEL_MODE pins the choice; without it, a proxy URL means proxy, as before.
+    $mode = Read-DotEnvValue -Path $EnvFile -Name 'CROSSDROP_TUNNEL_MODE'
+    $url = Read-DotEnvValue -Path $EnvFile -Name 'CROSSDROP_PROXY_URL'
+    $hasUrl = $null -ne $url -and $url.Trim().Length -gt 0
+    if ($null -ne $mode -and $mode.Trim().Length -gt 0) {
+        $mode = $mode.Trim().ToLowerInvariant()
+        if ($mode -eq 'direct') { return 'direct' }
+        if ($mode -ne 'proxy') {
+            throw ("Invalid CROSSDROP_TUNNEL_MODE in .env: '" + $mode + "'. Use direct or proxy.")
+        }
+        if (-not $hasUrl) {
+            throw 'Invalid CROSSDROP_TUNNEL_MODE in .env: proxy needs CROSSDROP_PROXY_URL.'
+        }
+        Assert-ProxyUrl -Url $url
+        return 'proxy'
+    }
+    if (-not $hasUrl) { return 'direct' }
+    Assert-ProxyUrl -Url $url
     return 'proxy'
 }
 

@@ -8,7 +8,17 @@ echo [CrossDrop] Checking Docker...
 where docker >nul 2>nul
 if errorlevel 1 goto no_docker
 docker info >nul 2>nul
-if errorlevel 1 goto no_daemon
+if not errorlevel 1 goto docker_ready
+echo [CrossDrop] Docker Desktop is not running; starting it...
+docker desktop start --timeout 90 >nul 2>nul
+for /L %%i in (1,1,20) do (
+    docker info >nul 2>nul
+    if not errorlevel 1 goto docker_ready
+    timeout /t 3 /nobreak >nul
+)
+goto no_daemon
+
+:docker_ready
 
 set "SCRIPT=%~dp0scripts\start-windows.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" -Action GetMode > "%TEMP%\crossdrop-mode.txt" 2> "%TEMP%\crossdrop-mode.err"
